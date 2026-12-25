@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0.."
+cd /d "%~dp0"
 
 echo === Syncing pool-main onto latest pingdotgg/t3code:main ===
 call pnpm run sync:upstream
