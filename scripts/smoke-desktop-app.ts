@@ -45,6 +45,24 @@ const platform = HostProcess.Platform.defaultValue();
 const environment: NodeJS.ProcessEnv = {
   // A fake macOS HOME has no login keychain and can block safeStorage on a dialog.
   HOME: platform === "darwin" ? process.env.HOME : home,
+  ...(platform === "win32"
+    ? {
+        USERPROFILE: home,
+        APPDATA: NodePath.join(home, "AppData", "Roaming"),
+        LOCALAPPDATA: NodePath.join(home, "AppData", "Local"),
+        TEMP: home,
+        TMP: home,
+        SystemRoot: process.env.SystemRoot,
+        WINDIR: process.env.WINDIR,
+        COMSPEC: process.env.COMSPEC,
+        PATHEXT: process.env.PATHEXT,
+        OS: process.env.OS,
+        PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE,
+        NUMBER_OF_PROCESSORS: process.env.NUMBER_OF_PROCESSORS,
+        ProgramData: process.env.ProgramData,
+        CommonProgramFiles: process.env.CommonProgramFiles,
+      }
+    : {}),
   USER: process.env.USER,
   LOGNAME: process.env.LOGNAME,
   SHELL: process.env.SHELL,
@@ -182,14 +200,35 @@ try {
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
-    child.kill("SIGTERM");
-    await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGKILL");
-      await exited;
+    if (platform === "win32") {
+      try {
+        NodeChildProcess.execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          timeout: 10_000,
+        });
+      } catch {
+        child.kill("SIGKILL");
+      }
+      await Promise.race([exited, NodeTimersPromises.setTimeout(5_000, undefined, { ref: false })]);
+    } else {
+      child.kill("SIGTERM");
+      await Promise.race([
+        exited,
+        NodeTimersPromises.setTimeout(10_000, undefined, { ref: false }),
+      ]);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+        await exited;
+      }
     }
   }
   // Closing while the app still runs can wait 30s for a reply that never comes.
   await browser?.close().catch(() => {});
-  NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  if (platform === "win32") {
+    try {
+      NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    } catch {}
+  } else {
+    NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  }
 }

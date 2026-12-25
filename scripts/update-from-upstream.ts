@@ -218,7 +218,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     );
   }
   for (const [remote, repo] of [
-    ["origin", "Axiom3D-YT/t3code-pool"],
+    ["origin", "Axiom3D-YT/orbitdesk-pool"],
     ["upstream", "pingdotgg/t3code"],
   ] as const) {
     for (const flags of [[], ["--push"]]) {
@@ -340,7 +340,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     return yield* Effect.fail(
       "Resolve and git add these files in " +
         cwd +
-        " then run sync-upstream.bat --continue, or discard the attempt with sync-upstream.bat --abort.\n" +
+        " then run orbitdesk\\sync-upstream.bat --continue, or discard the attempt with orbitdesk\\sync-upstream.bat --abort.\n" +
         conflicts,
     );
   const mergePath = yield* git(
@@ -434,7 +434,9 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     .slice(3)) {
     yield* git(root, "update-ref", "-d", backup);
   }
-  yield* Console.log("Verified and published " + candidate + ". Restart with start-pool.bat.");
+  yield* Console.log(
+    "Verified and published " + candidate + ". Restart with orbitdesk\\start-pool.bat.",
+  );
 });
 
 const command = Command.make(

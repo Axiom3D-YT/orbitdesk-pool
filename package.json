@@ -52,7 +52,7 @@
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
     "sync:upstream": "node scripts/update-from-upstream.ts",
-    "restore:pool": "powershell -ExecutionPolicy Bypass -File scripts/restore-pool-vault.ps1",
+    "restore:pool": "powershell -ExecutionPolicy Bypass -File orbitdesk/restore-pool-vault.ps1",
     "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
     "check:desktop:mac": "node scripts/check-macos-desktop.ts",
     "dist:desktop:dmg": "node scripts/build-desktop-artifact.ts --platform mac --target dmg",

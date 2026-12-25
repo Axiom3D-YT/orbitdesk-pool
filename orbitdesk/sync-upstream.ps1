@@ -35,8 +35,8 @@ try {
   if ($Code -ne 0) {
     Write-Host "Operation stopped. See $Log"
     if (Test-Path -LiteralPath ".t3\pool-updates\pending.json") {
-      Write-Host "After fixing the problem, run sync-upstream.bat --continue to verify again."
-      Write-Host "To discard the pending merge, run sync-upstream.bat --abort."
+      Write-Host "After fixing the problem, run orbitdesk\sync-upstream.bat --continue to verify again."
+      Write-Host "To discard the pending merge, run orbitdesk\sync-upstream.bat --abort."
     }
   }
 } finally {

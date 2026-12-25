@@ -32,13 +32,13 @@ Or run the script directly with options:
 
 ```powershell
 # Isolated test in .t3\recovery-test (default)
-powershell -ExecutionPolicy Bypass -File scripts/restore-pool-vault.ps1
+powershell -ExecutionPolicy Bypass -File orbitdesk/restore-pool-vault.ps1
 
 # Wipe the test directory first for a clean-slate test
-powershell -ExecutionPolicy Bypass -File scripts/restore-pool-vault.ps1 -Clean
+powershell -ExecutionPolicy Bypass -File orbitdesk/restore-pool-vault.ps1 -Clean
 
 # Restore into a specific T3 home (e.g. your live install at $env:USERPROFILE\.t3)
-powershell -ExecutionPolicy Bypass -File scripts/restore-pool-vault.ps1 -BaseDir "$env:USERPROFILE\.t3"
+powershell -ExecutionPolicy Bypass -File orbitdesk/restore-pool-vault.ps1 -BaseDir "$env:USERPROFILE\.t3"
 ```
 
 Once the window opens:

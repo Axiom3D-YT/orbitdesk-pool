@@ -17,12 +17,12 @@ try {
     }
     $BuildRoot = Join-Path (Split-Path -Parent $RepoRoot) "t3-pool-$($Release.id)"
     $BuildSha = & git -C $BuildRoot rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $BuildSha -ne $Release.commit) { throw "Verified checkout missing or changed. Try rollback-pool.bat." }
+    if ($LASTEXITCODE -ne 0 -or $BuildSha -ne $Release.commit) { throw "Verified checkout missing or changed. Try orbitdesk\rollback-pool.bat." }
     Write-Host "Starting verified build $BuildSha"
   }
   $MainCjs = Join-Path $BuildRoot "apps\desktop\dist-electron\main.cjs"
   if (-not (Test-Path -LiteralPath $MainCjs)) {
-    if ($Release) { throw "Verified bundle missing. Try rollback-pool.bat." }
+    if ($Release) { throw "Verified bundle missing. Try orbitdesk\rollback-pool.bat." }
     Write-Host "Desktop bundle not built yet; running pnpm run build:desktop..."
     & pnpm run build:desktop
     if ($LASTEXITCODE -ne 0) {
