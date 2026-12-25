@@ -49,11 +49,21 @@ Repository secrets used by `.github/workflows/release.yml`:
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-## Updating from upstream
+## Updating from upstream on Windows
 
-Pool logic lives in dedicated modules (`packages/shared/src/accountPool/*`, `packages/contracts/src/providerPool.ts`, `apps/server/src/provider/ProviderPoolService.ts`, `apps/server/src/provider/PoolHubRoute.ts`, `apps/web/src/components/settings/ProviderPools*.tsx`) to keep upstream diffs small:
+Run `check-updates.bat` for a fetch and merge preview. It doesn't build or publish anything.
 
-```bash
-git fetch upstream
-git rebase upstream/main
-```
+Run `sync-upstream.bat` from a clean `pool-main` checkout when you want to update and publish. It fetches pingdotgg/main, merges into a detached sibling worktree, installs frozen dependencies, runs pool and Antigravity tests, checks changes, builds desktop and opens a seeded test thread in an isolated profile. The first upgrade also builds the previous revision for rollback. Allow disk space for several checkouts. The updater pushes main and pool-main together to Axiom3D-YT/t3code-pool without force, then fast-forwards local branches and records the verified build.
+
+### If the update stops
+
+- Read the console or the timestamped log in `.t3/pool-updates/logs`. A conflict leaves the live checkout alone. In the printed candidate directory, inspect `git status`, resolve each file, and stage the resolutions with `git add`. Review any resolution Git reused. Preserve pool translations when resolving locale files.
+- From the original checkout, run `sync-upstream.bat --continue`. It finishes the pending merge and reruns verification against the pinned revision. For fixes after the merge commit, commit the edits in the candidate before continuing.
+- To discard an unresolved merge, run `sync-upstream.bat --abort`. This discards in-progress resolutions. Save any edits you want first. A committed candidate is retained under `refs/pool-recovery/<id>`. Aborting never undoes a successful push. If interrupted after the atomic push, use `--continue` to finish local activation.
+- If the fork moved independently, reconcile the branch histories before starting over. Never force-push to get around a rejected update.
+
+### Launch and rollback
+
+Close the old app and run `start-pool.bat`. After the first successful sync it launches the selected build from the retained worktrees, even if the development checkout has changed. Keep these worktrees in place. The original checkout's `.t3/pool` remains the data home.
+
+`rollback-pool.bat` switches the next launch to the previous verified build. Run it again to switch back. It changes neither Git history nor user data. The launcher snapshots the SQLite database before switching builds and keeps three snapshots under `.t3/pool-updates/snapshots`. Treat these as private. Older builds may be incompatible with newer schemas. Database restore is deliberately manual because it would discard newer work. Keep a separate vault backup as described in [pool recovery](docs/user/pool-recovery.md).
