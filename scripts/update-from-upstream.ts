@@ -16,10 +16,17 @@ const encodeState = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const sha = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/));
 const build = Schema.Struct({ id: Schema.String.check(Schema.isPattern(/^\d{13}$/)), commit: sha });
 const pendingSchema = Schema.fromJsonString(
-  Schema.Struct({ ...build.fields, upstream: sha, main: sha, baseline: Schema.optional(build) }),
+  Schema.Struct({
+    ...build.fields,
+    upstream: sha,
+    main: sha,
+    published: sha,
+    baseline: Schema.optional(build),
+  }),
 );
 const releasesSchema = Schema.fromJsonString(Schema.Array(build));
 const tests = [
+  "packages/provider-core/src/server/usageLimits.test.ts",
   "packages/shared/src/accountPool",
   "apps/server/src/provider/ProviderPoolService.test.ts",
   "apps/server/src/orchestration-v2/ProviderPoolFailoverWorker.test.ts",
@@ -217,6 +224,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
   const head = yield* ref("refs/heads/pool-main");
   const main = yield* ref("refs/heads/main");
   const upstream = attempt?.upstream ?? (yield* ref("refs/remotes/upstream/main"));
+  const published = attempt?.published ?? (yield* ref("refs/remotes/origin/pool-main"));
   if (mode === "check") {
     const target = yield* ref("refs/remotes/upstream/main");
     yield* Console.log(
@@ -285,7 +293,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     )
       return yield* Console.log("Already verified and published.");
     yield* git(root, "worktree", "add", "--detach", cwd, head);
-    yield* save(pending, { id, commit: head, upstream, main });
+    yield* save(pending, { id, commit: head, upstream, main, published });
     yield* Console.log("Isolated candidate: " + cwd);
     yield* execute(
       cwd,
@@ -336,7 +344,8 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     return yield* Effect.fail("Local branches moved during update. Inspect before restarting.");
   for (const ancestor of [original, upstream, "origin/pool-main"])
     yield* git(root, "merge-base", "--is-ancestor", ancestor, candidate);
-  yield* verify(cwd, upstream, path.join(dir, id));
+  // Compare the entire outgoing delta, including upstream changes and unpublished local fixes.
+  yield* verify(cwd, published, path.join(dir, id));
   // On the first upgrade there is no recorded build to roll back to.
   if (attempt?.baseline && !releases.length) {
     const previous = yield* validate(attempt.baseline.id);
@@ -352,14 +361,14 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     const previous = location(baseline);
     yield* Console.log("Preparing the first rollback build at " + previous);
     yield* git(root, "worktree", "add", "--detach", previous, original);
-    yield* verify(previous, main, path.join(dir, baseline)).pipe(
+    yield* verify(previous, published, path.join(dir, baseline)).pipe(
       Effect.onError(() =>
         remove(baseline).pipe(Effect.catch(() => Console.warn("Retained " + previous))),
       ),
     );
     const fallback = { id: baseline, commit: original };
     releases = [fallback];
-    yield* save(pending, { id, commit: original, upstream, main, baseline: fallback });
+    yield* save(pending, { id, commit: original, upstream, main, published, baseline: fallback });
   }
   yield* preflight();
   if ((yield* git(cwd, "rev-parse", "HEAD")) !== candidate)

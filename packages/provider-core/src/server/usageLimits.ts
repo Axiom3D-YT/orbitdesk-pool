@@ -206,7 +206,9 @@ export function resolveUsageLimitsAfterProbe(input: {
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (probed?.unavailable?.reason === "probeFailed") {
+    return published.needsUsageAccess ? probed : published;
+  }
   if (
     probed &&
     !published.unavailable &&
