@@ -32,6 +32,15 @@ function EnvironmentProviderAutoRefreshEffect(props: { readonly environmentId: E
     reportFailure: false,
   });
   const runningRef = useRef(false);
+  const unmountedRef = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks component unmount for background startup refresh loop
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   const pendingInstanceIds =
     settings.autoRefreshProviderStatus && canRefresh
@@ -57,10 +66,9 @@ function EnvironmentProviderAutoRefreshEffect(props: { readonly environmentId: E
       attemptedAutoRefreshKeys.add(autoRefreshKey(environmentId, instanceId));
     }
     runningRef.current = true;
-    let cancelled = false;
     void (async () => {
       for (const instanceId of targets) {
-        if (cancelled) break;
+        if (unmountedRef.current) break;
         await refreshProviders({
           environmentId,
           input: { instanceId, refreshModels: true, reloadSecrets: true },
@@ -69,9 +77,6 @@ function EnvironmentProviderAutoRefreshEffect(props: { readonly environmentId: E
     })().finally(() => {
       runningRef.current = false;
     });
-    return () => {
-      cancelled = true;
-    };
   }, [environmentId, pendingKey, refreshProviders]);
 
   return null;
