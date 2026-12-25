@@ -14,6 +14,7 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { buildPoolRepresentatives, unionPoolModels } from "@t3tools/shared/accountPool";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -416,13 +417,24 @@ function computeModelOptions(
         ? agentId.trim() || undefined
         : undefined;
   };
-  const badgeEntries = (config?.providers ?? []).map((provider) => ({
-    instanceId: provider.instanceId,
-    displayName: resolveProviderInstanceDisplayName(provider),
-    driverKind: provider.driver,
-    enabled: provider.enabled,
-    acpRegistryAgentId: registryAgentId(provider.instanceId),
-  }));
+  const poolCollapse =
+    config?.settings?.providerPools && Object.keys(config.settings.providerPools).length > 0
+      ? buildPoolRepresentatives({
+          pools: config.settings.providerPools,
+          providers: config.providers,
+          activeInstanceId: providerInstanceId ?? fallbackModelSelection?.instanceId,
+          nowMs: Date.now(),
+        })
+      : null;
+  const badgeEntries = (config?.providers ?? [])
+    .filter((provider) => !(poolCollapse?.hiddenMemberIds.has(provider.instanceId) ?? false))
+    .map((provider) => ({
+      instanceId: provider.instanceId,
+      displayName: resolveProviderInstanceDisplayName(provider),
+      driverKind: provider.driver,
+      enabled: provider.enabled,
+      acpRegistryAgentId: registryAgentId(provider.instanceId),
+    }));
   const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
     const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
     const instance = config?.settings?.providerInstances[instanceId];
@@ -451,6 +463,9 @@ function computeModelOptions(
   };
 
   for (const provider of config?.providers ?? []) {
+    if (poolCollapse?.hiddenMemberIds.has(provider.instanceId)) {
+      continue;
+    }
     if (
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
@@ -462,8 +477,14 @@ function computeModelOptions(
       continue;
     }
 
-    const providerLabel = resolveProviderInstanceDisplayName(provider);
-    const providerBadge = providerBadgeFor(provider.instanceId);
+    const poolSummary = poolCollapse?.poolByMemberId.get(provider.instanceId);
+    const providerLabel =
+      poolSummary?.pool.displayName ?? resolveProviderInstanceDisplayName(provider);
+    const baseBadge = providerBadgeFor(provider.instanceId);
+    const providerBadge =
+      poolSummary && baseBadge
+        ? { ...baseBadge, displayName: poolSummary.pool.displayName }
+        : baseBadge;
     const updateRequired = provider.updateRequiredModels?.length
       ? {
           driver: provider.driver,
@@ -474,7 +495,26 @@ function computeModelOptions(
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
-    const models = provider.models.filter(
+    const sourceModels = poolSummary
+      ? unionPoolModels([
+          provider.models,
+          ...poolSummary.memberInstanceIds.flatMap((memberId) => {
+            if (memberId === provider.instanceId) return [];
+            const member = config?.providers.find((candidate) => candidate.instanceId === memberId);
+            if (
+              !member ||
+              !isProviderEnabledForProject(config, member, projectId) ||
+              !member.installed ||
+              member.auth.status === "unauthenticated" ||
+              (member.driver === "antigravity" && member.availability === "unavailable")
+            ) {
+              return [];
+            }
+            return [member.models];
+          }),
+        ])
+      : provider.models;
+    const models = sourceModels.filter(
       (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
     );
     if (order.size > 0)

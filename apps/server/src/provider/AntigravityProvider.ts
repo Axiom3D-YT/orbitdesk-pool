@@ -710,9 +710,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
-      yield* refreshUsage();
-    }
+    // Starting another chat must not retry a failing agy process on every turn.
+    // onSignedIn already resets the interval when the account actually changes.
+    const limits = before.draft.usageLimits;
+    if (!accountChanged && (!limits || limits.unavailable || limits.stale))
+      yield* refreshUsage(true);
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (

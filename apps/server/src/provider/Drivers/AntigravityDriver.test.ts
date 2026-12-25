@@ -165,7 +165,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${root}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -351,6 +351,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
+      // Keep user MCP servers and skills out of the temporary ACP profile.
+      { name: "HOME", value: root },
+      { name: "USERPROFILE", value: root },
       { name: "PATH", value: instancePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
@@ -389,7 +392,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     for (const launch of launches) {
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
-      if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
+      // The per-instance usage home persists; the probe cleans up its temporary token.
+      if (launch.cwd && launch.args[0] !== "usage")
+        expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
   return {
@@ -1550,6 +1555,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       });
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(snapshot.auth.type).toBe("gemini-api-key");
+      expect(snapshot.usageLimits?.externalUsage).toEqual({
+        label: "Google AI Studio",
+        url: "https://aistudio.google.com/rate-limit?timeRange=last-28-days",
+      });
+      expect(snapshot.usageLimits?.unavailable?.message).toContain("project");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
       expect(snapshot.auth.email).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);

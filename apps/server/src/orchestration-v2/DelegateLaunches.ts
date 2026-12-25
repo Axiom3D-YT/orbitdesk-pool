@@ -251,7 +251,7 @@ function reconcileQuota(
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
-    if (!window || window.usedPercent < 100 || reset <= now) {
+    if (!window || ("usedPercent" in window && window.usedPercent < 100) || reset <= now) {
       if (confirmed) next = undefined;
       continue;
     }

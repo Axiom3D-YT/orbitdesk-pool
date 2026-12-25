@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderPoolId } from "@t3tools/contracts/providerPool";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -201,6 +202,7 @@ const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
 
 function panel(options?: {
+  readonly environmentId?: EnvironmentId;
   readonly readOnly?: boolean;
   readonly openInstanceId?: ProviderInstanceId;
 }) {
@@ -208,7 +210,7 @@ function panel(options?: {
     <RegistryContext.Provider value={appAtomRegistry}>
       <div className="@container/providers">
         <EnvironmentProviderSettings
-          environmentId={environmentId}
+          environmentId={options?.environmentId ?? environmentId}
           environmentLabel="Remote device"
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
           openInstanceId={options?.openInstanceId}
@@ -242,6 +244,63 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("remembers each pool on its own device and opens the editor without expanding the group", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    const defaults = {
+      driver,
+      strategy: "priority",
+      autoFailover: true,
+      stickyThread: true,
+      enabled: true,
+    } as const;
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [customId]: { driver, enabled: true, displayName: "Work" } },
+      providerPools: {
+        [ProviderPoolId.make("a")]: {
+          ...defaults,
+          displayName: "Primary accounts",
+          memberInstanceIds: [codexId],
+        },
+        [ProviderPoolId.make("b")]: {
+          ...defaults,
+          displayName: "Backup accounts",
+          memberInstanceIds: [customId],
+        },
+      },
+    };
+    state.canWriteSettings = false; // pools need providers:manage, not unrelated settings:write
+    await setProviders([provider(), { ...provider(), instanceId: customId, displayName: "Work" }]);
+    const primary = page.getByRole("button", { name: /^Primary accounts/ });
+    const backup = page.getByRole("button", { name: /^Backup accounts/ });
+    {
+      await using _screen = await render(panel());
+      await userEvent.click(primary);
+      await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+      await expect.element(backup).toHaveAttribute("aria-expanded", "true");
+    }
+    await using screen = await render(panel());
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(page.getByRole("button", { name: "Edit pool: Primary accounts" }));
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    await screen.rerender(
+      panel({ environmentId: EnvironmentId.make("other-device"), readOnly: true }),
+    );
+    await expect.element(primary).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Edit pool: Primary accounts" }))
+      .not.toBeInTheDocument();
+    await screen.rerender(panel());
+    await expect.element(primary).toHaveAttribute("aria-expanded", "false");
+    (primary.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(primary).toHaveAttribute("aria-expanded", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
@@ -374,7 +433,7 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ openInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
+    await userEvent.click(page.getByRole("button", { name: "Existing CLI" }).element());
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
       {
@@ -388,6 +447,66 @@ describe("EnvironmentProviderSettings routing", () => {
       },
       {},
     );
+  });
+
+  it("leaves a legacy CLI on its current home until the user chooses a private profile", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    const config = { setupMode: "existing", launchArgs: "--quiet" };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [customId]: { driver, config } },
+    };
+    await using _screen = await render(panel({ targetInstanceId: customId }));
+    const profile = page.getByRole("combobox", { name: "Account profile" });
+    await expect.element(profile).toHaveTextContent("CLI default");
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await profile.click();
+    await page.getByRole("option", { name: "Private profile" }).click();
+    expect(state.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
+      {
+        operation: "upsert",
+        instanceId: customId,
+        instance: {
+          driver,
+          config: {
+            ...config,
+            homePath: "~/.codex-t3-private/codex_work/home",
+            shadowHomePath: "~/.codex-t3-private/codex_work/login",
+          },
+        },
+      },
+      {},
+    );
+  });
+
+  it("switches only the selected account to Managed without enabling it or losing CLI settings", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    const config = {
+      homePath: "~/work",
+      binaryPath: "/opt/homebrew/bin/codex",
+      launchArgs: "--quiet",
+      setupMode: "existing",
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: codex, config: { homePath: "~/personal" } },
+        [customId]: { driver: codex, enabled: false, config },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: customId }));
+    await userEvent.click(page.getByRole("button", { name: "Managed", exact: true }).element());
+    expect(state.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
+      {
+        operation: "upsert",
+        instanceId: customId,
+        instance: { driver: codex, enabled: false, config: { ...config, setupMode: "managed" } },
+      },
+      {},
+    );
+    expect(state.refresh).not.toHaveBeenCalled();
   });
 });
 

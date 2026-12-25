@@ -5617,6 +5617,7 @@
   "7f885e0e9626b3d2": "No se informaron límites.",
   "0c6e1cc420310b66": [["source"], ": no hay cuentas de Codex, Claude ni Grok. Se omitieron: ", ["providers"], "."],
   "ae26cde57e70ff51": [["source"], ": no se informaron cuentas."],
+  "82c10a877d1455e8": "May be stale",
   "b8b564f4038a8c82": [["days"], " d ", ["hours"], " h"],
   "f721d8b0131c9d36": [["label"], " · quedan ", ["count"], " · caduca en ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · quedan ", ["count"]],

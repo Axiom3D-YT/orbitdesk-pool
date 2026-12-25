@@ -6,7 +6,7 @@ import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
-import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { loadRepoEnv, releaseRepository } from "../../scripts/lib/public-config.ts";
 import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
 
 const repoEnv = loadRepoEnv();
@@ -31,6 +31,7 @@ const connectConfig: DesktopBridge["connectConfig"] =
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
 const publicConfigDefine = {
+  __T3CODE_BUILD_RELEASE_REPOSITORY__: JSON.stringify(releaseRepository(process.env)),
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };

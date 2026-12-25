@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./directoryEntries": "./src/directoryEntries.ts",
+    "./accountPool": "./src/accountPool/index.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
     "./messageTimestamp": "./src/messageTimestamp.ts",

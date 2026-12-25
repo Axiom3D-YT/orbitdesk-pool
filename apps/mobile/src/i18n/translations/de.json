@@ -5759,6 +5759,7 @@
   "7f885e0e9626b3d2": "Keine Limits gemeldet.",
   "0c6e1cc420310b66": [["source"], ": Keine Codex-, Claude- oder Grok-Konten. Übersprungen: ", ["providers"], "."],
   "ae26cde57e70ff51": [["source"], ": Keine Konten gemeldet."],
+  "82c10a877d1455e8": "May be stale",
   "b8b564f4038a8c82": [["days"], " T. ", ["hours"], " Std."],
   "f721d8b0131c9d36": [["label"], " · noch ", ["count"], " · läuft ab in ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · noch ", ["count"]],

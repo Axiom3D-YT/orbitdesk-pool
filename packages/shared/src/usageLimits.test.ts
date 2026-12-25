@@ -1,27 +1,35 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderPoolId } from "@t3tools/contracts/providerPool";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  collectExternalUsageLinks,
+  collectLimitNotices,
+  usageLimitDetails,
+} from "./usageLimitsCopy.ts";
 
 import {
   type LimitAccount,
-  collectExternalUsageLinks,
-  collectLimitNotices,
+  GEMINI_API_USAGE_URL,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
+  collectConfiguredProviderPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  geminiCliUsageHint,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  usageWindowsForModel,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -51,6 +59,32 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("ranks only active quotas for the selected Antigravity model, including its default alias", () => {
+  const gemini = { ...window, id: "gemini-5h", usedPercent: 20 };
+  const thirdParty = { ...window, id: "3p-5h", usedPercent: 95 };
+  const shared = { ...window, id: "shared", usedPercent: 10 };
+  const expired = { ...window, id: "gemini-weekly", resetsAt: "2026-09-03T12:00:00.000Z" };
+  const agy = provider({
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      {
+        slug: "gemini-4-carbon",
+        name: "Gemini 4 Carbon",
+        aliases: ["antigravity-default"],
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [gemini, thirdParty, shared, expired],
+    },
+  });
+  expect(usageWindowsForModel(agy, "antigravity-default", now)).toEqual([gemini, shared]);
+  expect(usageWindowsForModel(agy, "claude-opus-5-5", now)).toEqual([thirdParty, shared]);
+  expect(usageWindowsForModel(agy, undefined, now)).toEqual([gemini, thirdParty, shared]);
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
@@ -263,6 +297,93 @@ describe("pools", () => {
     checkedAt,
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
+
+  it("shows count-only Gemini quotas in pools and /usage-limits without inventing percentages", () => {
+    const counts = [
+      { id: "gemini-weekly", label: "Gemini · Weekly", remaining: 0 },
+      { id: "3p-5h", label: "Claude · 5-hour", remaining: 12, resetsAt: window.resetsAt },
+    ];
+    const limits = { checkedAt, windows: [], counts };
+    const instance = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("agy"),
+      usageLimits: limits,
+    });
+    const input = new Map([
+      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [instance] } }],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(input), now)[0];
+    expect(pool?.windows).toEqual([]);
+    expect(pool?.accounts[0]?.limits).toEqual(limits);
+    expect(collectLimitNotices(input)).toEqual([]);
+    const report = collectProviderUsageLimits(instance.instanceId, [instance], [], now);
+    expect(report?.accounts[0]?.limits).toEqual(limits);
+    expect(usageLimitDetails(limits, now).map(({ text }) => text)).toEqual([
+      "Gemini · Weekly · 0 left",
+      "Claude · 5-hour · 12 left · resets in 2h 0m",
+    ]);
+    expect(exhaustedUsageWindow(instance, now, "gemini-pro")).toEqual(counts[0]);
+    expect(exhaustedUsageWindow(instance, now, "gpt-6")).toBeUndefined();
+    const stale = { ...limits, stale: true as const };
+    expect(usageLimitDetails(stale, now)[0]?.label).toBe("May be stale");
+    expect(
+      exhaustedUsageWindow({ ...instance, usageLimits: stale }, now, "gemini-pro"),
+    ).toBeUndefined();
+  });
+
+  it("only hints /stats model for the official Gemini CLI, not a local replacement", () => {
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const agent = provider({ driver, instanceId: ProviderInstanceId.make("gemini") });
+    const check = (config: unknown) =>
+      geminiCliUsageHint(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [agent],
+                settings: { providerInstances: { [agent.instanceId]: { driver, config } } },
+              },
+            },
+          ],
+        ]),
+      );
+    expect(check({ agentId: "gemini" })).toEqual({ label: "Gemini CLI", command: "/stats model" });
+    expect(check({ agentId: "gemini", source: "local" })).toBeNull();
+    expect(check({ agentId: "gemini", commandPath: "/custom" })).toBeNull();
+    expect(check({ agentId: "other" })).toBeNull();
+  });
+
+  it("links to Gemini project usage before OAuth without a duplicate warning", () => {
+    const externalUsage = {
+      label: "Google AI Studio",
+      url: GEMINI_API_USAGE_URL,
+    };
+    const instance = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("agy"),
+      auth: { status: "unknown", type: "gemini-api-key" },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        externalUsage,
+        unavailable: { reason: "unsupported", message: "Project quota" },
+      },
+    });
+    const input = new Map([
+      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [instance] } }],
+    ]);
+    expect(collectLimitNotices(input)).toEqual([]);
+    expect(collectExternalUsageLinks(input)).toEqual([
+      {
+        ...externalUsage,
+        driver: ProviderDriverKind.make("antigravity"),
+        message: "Project quota",
+        accounts: ["agy on Laptop"],
+      },
+    ]);
+  });
 
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({
@@ -1070,78 +1191,411 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
-  it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
-    const firstId = unnamed ? "alpha" : "zeta";
-    const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
-    const secondId = "beta";
-    const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
-    const antigravity = ProviderDriverKind.make("antigravity");
-    const interleaved = [
-      {
-        id: `${firstId}-weekly`,
-        kind: "weekly" as const,
-        label: unnamed ? "Antigravity weekly" : "Weekly",
-        usedPercent: 55,
-        windowDurationMins: 10_080,
-      },
-      {
-        id: `${secondId}-5h`,
-        kind: "session" as const,
-        label: `${secondLabel} · 5-hour`,
-        usedPercent: 10,
-        windowDurationMins: 300,
-      },
-      {
-        id: `${firstId}-5h`,
-        kind: "session" as const,
-        label: `${firstLabel} · 5-hour`,
-        usedPercent: 80,
-        windowDurationMins: 300,
-      },
-      {
-        id: `${secondId}-weekly`,
-        kind: "weekly" as const,
-        label: unnamed ? "Antigravity weekly" : "Claude and GPT weekly",
-        usedPercent: 25,
-        windowDurationMins: 10_080,
-      },
+  const keys = (pool: ReturnType<typeof collectLimitPools>[number]) =>
+    pool.windows.map((row) =>
+      row.columns.map((member) => (member.window ? member.account.key : null)),
+    );
+
+  it("keeps session columns across rows with opposite reset and usage orders", () => {
+    const accounts = [
+      account("a", [
+        { ...weekly, usedPercent: 80, resetsAt: "2026-09-05T12:00:00.000Z" },
+        { ...window, usedPercent: 10, resetsAt: "2026-09-03T15:00:00.000Z" },
+      ]),
+      account("b", [
+        { ...weekly, usedPercent: 20, resetsAt: "2026-09-06T12:00:00.000Z" },
+        { ...window, usedPercent: 90, resetsAt: "2026-09-03T13:00:00.000Z" },
+      ]),
     ];
+    const [pool] = collectLimitPools(accounts, now);
+    expect(pool!.accounts.map((account) => account.key)).toEqual(["b", "a"]);
+    expect(keys(pool!)).toEqual([
+      ["b", "a"],
+      ["b", "a"],
+    ]);
+    expect(pool!.windows[1]!.resets.map((reset) => reset.member.account.key)).toEqual(["a", "b"]);
+    expect(pool!.windows[1]!.remainingPercent).toBe(50);
+    expect(keys(collectLimitPools(accounts.toReversed(), now)[0]!)).toEqual(keys(pool!));
+  });
+
+  it.each([undefined, "invalid", "2026-09-03T11:30:00.000Z"])(
+    "keeps blocked sessions empty without predicting a refill from a missing or stale clock (%s)",
+    (resetsAt) => {
+      const [pool] = collectLimitPools(
+        [
+          account("session-clock", [
+            { ...window, resetsAt },
+            { ...weekly, usedPercent: 100 },
+          ]),
+          account("weekly-clock", [window, { ...weekly, usedPercent: 100, resetsAt }]),
+        ],
+        now,
+      );
+      expect(pool!.windows[0]).toMatchObject({ remainingPercent: 0, pace: null, resets: [] });
+      expect(pool!.windows[0]!.columns.map((column) => column.window?.resetsAt)).toEqual([
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+
+  it("orders by usable session refill and clears suppression after a fresh weekly reading", () => {
+    const blocked = account("blocked", [
+      { ...window, resetsAt: "2026-09-03T13:00:00.000Z" },
+      { ...weekly, usedPercent: 100, resetsAt: "2026-09-03T15:00:00.000Z" },
+    ]);
+    const available = account("available", [window]);
+    const [before] = collectLimitPools([blocked, available], now);
+    expect(before!.accounts.map((account) => account.key)).toEqual(["available", "blocked"]);
+    expect(before!.windows[0]!.remainingPercent).toBe(30);
+    const refreshed = {
+      ...blocked,
+      limits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [blocked.limits.windows[0]!, { ...weekly, usedPercent: 10 }],
+      },
+    };
+    const [after] = collectLimitPools([refreshed, available], now);
+    expect(after!.accounts.map((account) => account.key)).toEqual(["blocked", "available"]);
+    expect(after!.windows[0]!.remainingPercent).toBe(60);
+    expect(after!.windows[0]!.resets[0]).toMatchObject({
+      at: Date.parse("2026-09-03T13:00:00.000Z"),
+      restoresPercent: 20,
+    });
+  });
+
+  it("preserves gaps without counting missing windows toward pooled quota", () => {
     const [pool] = collectLimitPools(
       [
-        {
-          key: "antigravity:a@example.com",
-          driver: antigravity,
-          displayName: "Antigravity",
-          email: "a@example.com",
-          plan: undefined,
-          accentColor: undefined,
-          environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
-          sourceLabel: null,
-          redeem: null,
-          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
-        },
+        account("a", [window]),
+        account("b", [
+          { ...window, resetsAt: "2026-09-03T15:00:00.000Z" },
+          { ...weekly, usedPercent: 80 },
+        ]),
+        account("c", [weekly]),
       ],
       now,
     );
-    expect(pool?.windows.map((row) => row.id)).toEqual([
-      `${firstId}-5h`,
-      `${firstId}-weekly`,
-      `${secondId}-5h`,
-      `${secondId}-weekly`,
+    expect(keys(pool!)).toEqual([
+      ["a", "b", null],
+      [null, "b", "c"],
+    ]);
+    expect(pool!.windows[1]!.members.map((member) => member.account.key)).toEqual(["b", "c"]);
+    expect(pool!.windows[1]!.remainingPercent).toBe(40);
+    expect(pool!.windows[1]!.resets.map((reset) => reset.restoresPercent)).toEqual([40, 20]);
+  });
+
+  it("falls back to weekly resets when no account reports a session", () => {
+    const [pool] = collectLimitPools(
+      [
+        account("a", [{ ...weekly, resetsAt: "2026-09-06T12:00:00.000Z" }]),
+        account("b", [{ ...weekly, resetsAt: "2026-09-05T12:00:00.000Z" }]),
+      ],
+      now,
+    );
+    expect(keys(pool!)).toEqual([["b", "a"]]);
+  });
+
+  it("splits accounts of the same driver into separate sections per configured providerPool", () => {
+    const agyDriver = ProviderDriverKind.make("antigravity");
+    const pro1 = ProviderInstanceId.make("agy_pro_1");
+    const pro2 = ProviderInstanceId.make("agy_pro_2");
+    const plus1 = ProviderInstanceId.make("agy_plus_1");
+    const standalone = ProviderInstanceId.make("agy_solo");
+    const makeAgy = (instanceId: ProviderInstanceId, displayName: string, usedPercent: number) =>
+      provider({
+        instanceId,
+        driver: agyDriver,
+        displayName,
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [{ ...window, id: "gemini-5h", usedPercent }],
+        },
+      });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              makeAgy(pro1, "Pro 1", 20),
+              makeAgy(pro2, "Pro 2", 40),
+              makeAgy(plus1, "Plus 1", 10),
+              makeAgy(standalone, "Solo", 50),
+            ],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("agy-pro")]: {
+                  driver: agyDriver,
+                  displayName: "Antigravity PRO",
+                  memberInstanceIds: [pro1, pro2],
+                  strategy: "least_used" as const,
+                  autoFailover: true,
+                  stickyThread: true,
+                  enabled: true,
+                },
+                [ProviderPoolId.make("agy-plus")]: {
+                  driver: agyDriver,
+                  displayName: "Antigravity PLUS",
+                  memberInstanceIds: [plus1],
+                  strategy: "least_used" as const,
+                  autoFailover: true,
+                  stickyThread: true,
+                  enabled: true,
+                },
+              },
+            },
+          },
+        },
+      ],
     ]);
 
-    const agyInstance = provider({
-      driver: antigravity,
-      instanceId: ProviderInstanceId.make("antigravity"),
-      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
-    });
-    const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
-    expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
-      `${firstId}-5h`,
-      `${firstId}-weekly`,
-      `${secondId}-5h`,
-      `${secondId}-weekly`,
+    const configuredPools = collectConfiguredProviderPools(presentations);
+    const pools = collectLimitPools(collectLimitAccounts(presentations), now, configuredPools);
+    expect(pools).toHaveLength(3);
+    expect(pools[0]?.groupKey).toBe("pool:agy-pro");
+    expect(pools[0]?.label).toBe("Antigravity PRO");
+    expect(pools[0]?.accounts.map((a) => a.displayName)).toEqual(["Pro 1", "Pro 2"]);
+    expect(pools[0]?.windows[0]?.remainingPercent).toBe(70);
+    expect(pools[1]?.groupKey).toBe("pool:agy-plus");
+    expect(pools[1]?.label).toBe("Antigravity PLUS");
+    expect(pools[1]?.accounts.map((a) => a.displayName)).toEqual(["Plus 1"]);
+    expect(pools[1]?.windows[0]?.remainingPercent).toBe(90);
+    expect(pools[2]?.groupKey).toBe("driver:antigravity:unpooled");
+    expect(pools[2]?.accounts.map((a) => a.displayName)).toEqual(["Solo"]);
+  });
+
+  it("deduplicates pooled Antigravity members without auth.email across environments using fresher limits", () => {
+    const agyDriver = ProviderDriverKind.make("antigravity");
+    const pro1 = ProviderInstanceId.make("antigravity");
+    const poolConfig = {
+      driver: agyDriver,
+      displayName: "PRO",
+      memberInstanceIds: [pro1],
+      strategy: "least_used" as const,
+      autoFailover: true,
+      stickyThread: true,
+      enabled: true,
+    };
+    const makeAgy = (displayName: string, usedPercent: number, checkedAt: string) =>
+      provider({
+        instanceId: pro1,
+        driver: agyDriver,
+        displayName,
+        auth: { status: "authenticated" },
+        usageLimits: {
+          checkedAt,
+          windows: [{ ...window, id: "gemini-5h", usedPercent }],
+        },
+      });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [makeAgy("5opkacutter", 40, "2026-09-03T11:50:00.000Z")],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("antigravity-pool")]: poolConfig,
+              },
+            },
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("remote"),
+        {
+          entry: { target: { label: "my" } },
+          serverConfig: {
+            providers: [makeAgy("5opkacutter", 10, "2026-09-03T11:59:00.000Z")],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("antigravity-pool")]: poolConfig,
+              },
+            },
+          },
+        },
+      ],
     ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.environments).toEqual([
+      { environmentId: EnvironmentId.make("local"), label: "Local" },
+      { environmentId: EnvironmentId.make("remote"), label: "my" },
+    ]);
+    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(10);
+
+    const configuredPools = collectConfiguredProviderPools(presentations);
+    const pools = collectLimitPools(accounts, now, configuredPools);
+    expect(pools).toHaveLength(1);
+    expect(pools[0]?.accounts).toHaveLength(1);
+    expect(pools[0]?.windows[0]?.remainingPercent).toBe(90);
+  });
+
+  it("keeps unpooled anonymous Antigravity instances separate across environments", () => {
+    const agyDriver = ProviderDriverKind.make("antigravity");
+    const soloId = ProviderInstanceId.make("antigravity_solo");
+    const makeSolo = (usedPercent: number) =>
+      provider({
+        instanceId: soloId,
+        driver: agyDriver,
+        displayName: "Solo",
+        auth: { status: "authenticated" },
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [{ ...window, id: "gemini-5h", usedPercent }],
+        },
+      });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: { providers: [makeSolo(20)] },
+        },
+      ],
+      [
+        EnvironmentId.make("remote"),
+        {
+          entry: { target: { label: "my" } },
+          serverConfig: { providers: [makeSolo(40)] },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(2);
+    const pools = collectLimitPools(accounts, now);
+    expect(pools).toHaveLength(1);
+    expect(pools[0]?.accounts).toHaveLength(2);
+  });
+
+  it("still separates pooled members across environments when auth.email differs", () => {
+    const agyDriver = ProviderDriverKind.make("antigravity");
+    const pro1 = ProviderInstanceId.make("antigravity");
+    const poolConfig = {
+      driver: agyDriver,
+      displayName: "PRO",
+      memberInstanceIds: [pro1],
+      strategy: "least_used" as const,
+      autoFailover: true,
+      stickyThread: true,
+      enabled: true,
+    };
+    const makeAgy = (email: string) =>
+      provider({
+        instanceId: pro1,
+        driver: agyDriver,
+        displayName: email,
+        auth: { status: "authenticated", email },
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [{ ...window, id: "gemini-5h", usedPercent: 10 }],
+        },
+      });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [makeAgy("first@example.com")],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("antigravity-pool")]: poolConfig,
+              },
+            },
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("remote"),
+        {
+          entry: { target: { label: "my" } },
+          serverConfig: {
+            providers: [makeAgy("second@example.com")],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("antigravity-pool")]: poolConfig,
+              },
+            },
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(2);
+    expect(accounts.map((account) => account.email)).toEqual([
+      "first@example.com",
+      "second@example.com",
+    ]);
+  });
+
+  it("handles pooled anonymous members consistently in unshownFailedHubAccounts", () => {
+    const agyDriver = ProviderDriverKind.make("antigravity");
+    const pro1 = ProviderInstanceId.make("antigravity");
+    const poolConfig = {
+      driver: agyDriver,
+      displayName: "PRO",
+      memberInstanceIds: [pro1],
+      strategy: "least_used" as const,
+      autoFailover: true,
+      stickyThread: true,
+      enabled: true,
+    };
+    const failedHub = {
+      id: "hub-fail",
+      driver: agyDriver,
+      email: "5opkacutter@gmail.com",
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed" as const, message: "502" },
+      },
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              provider({
+                instanceId: pro1,
+                driver: agyDriver,
+                displayName: "5opkacutter",
+                auth: { status: "authenticated" },
+                usageLimits: {
+                  checkedAt: "2026-09-03T11:55:00.000Z",
+                  windows: [{ ...window, id: "gemini-5h", usedPercent: 0 }],
+                },
+              }),
+            ],
+            settings: {
+              providerPools: {
+                [ProviderPoolId.make("antigravity-pool")]: poolConfig,
+              },
+            },
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy" as const,
+                label: "Hub",
+                checkedAt: "2026-09-03T11:55:00.000Z",
+                accounts: [failedHub],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const unshown = unshownFailedHubAccounts(presentations);
+    expect(unshown.get(failedHub)).toBe("5opkacutter@gmail.com");
   });
 });
 

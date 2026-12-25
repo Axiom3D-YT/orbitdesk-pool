@@ -134,6 +134,7 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
+    ...(previous?.counts ? { counts: previous.counts } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -174,6 +175,30 @@ export function resolveUsageLimitsAfterProbe(input: {
       usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
     );
   }
+  if (
+    published?.credentialFingerprint &&
+    probed?.credentialFingerprint &&
+    published.credentialFingerprint !== probed.credentialFingerprint
+  ) {
+    return probed;
+  }
+  if (
+    probed?.unavailable?.reason === "probeFailed" &&
+    published &&
+    !published.unavailable &&
+    !published.needsUsageAccess
+  ) {
+    // Do not advance checkedAt on failure or silently present cached values as a fresh read.
+    if (
+      !published.windows.length &&
+      !published.counts?.length &&
+      !published.zeroSpendCap &&
+      !published.resetCredits
+    ) {
+      return probed;
+    }
+    return published.stale ? published : { ...published, stale: true };
+  }
   if (!published) return probed;
   const previous = probes.get(published.windows);
   if (
@@ -184,6 +209,8 @@ export function resolveUsageLimitsAfterProbe(input: {
   if (probed?.unavailable?.reason === "probeFailed") return published;
   if (
     probed &&
+    !published.unavailable &&
+    !published.needsUsageAccess &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
@@ -199,9 +226,21 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return {
+        ...probed,
+        checkedAt: published.checkedAt,
+        windows,
+        ...(probed.counts || published.counts ? { counts: published.counts } : {}),
+        ...(probed.stale || published.stale ? { stale: published.stale } : {}),
+      };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(probed.counts || published.counts ? { counts: published.counts } : {}),
+      ...(probed.stale || published.stale ? { stale: published.stale } : {}),
+    };
   }
   return probed;
 }

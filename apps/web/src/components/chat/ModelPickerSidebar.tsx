@@ -68,11 +68,17 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
   const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
+  const readyTooltip =
+    props.entry.poolMemberCount && props.entry.poolMemberCount > 1
+      ? props.messageResolver(
+          msg`${{ name: props.entry.displayName }} (${{ ready: props.entry.poolReadyCount ?? 0 }}/${{ total: props.entry.poolMemberCount }} ready)`,
+        )
+      : props.entry.displayName;
   const tooltip = isUnavailable
     ? describeUnavailableInstance(props.entry, props.messageResolver)
     : isContextDisabled
       ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
-      : props.entry.displayName;
+      : readyTooltip;
 
   const button = (
     <Toolbar.Button

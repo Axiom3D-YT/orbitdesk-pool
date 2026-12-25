@@ -5,10 +5,12 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  collectConfiguredProviderPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  geminiCliUsageHint,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -18,6 +20,7 @@ import {
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
+  usageLimitDetails,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -580,16 +583,22 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const pools = collectLimitPools(
+    collectLimitAccounts(selected),
+    now,
+    collectConfiguredProviderPools(selected),
+  );
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
+  const geminiCli = geminiCliUsageHint(selected);
   const colors = useProviderColors();
   const gt = useGT();
   return (
     <View className="gap-4">
-      {pools.length === 0 &&
+      {!geminiCli &&
+      pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -628,7 +637,7 @@ export function UsageLimitsSection({
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
+        const provider = pool.label ?? providerClients.get(pool.driver)?.label ?? pool.driver;
         const account = single && accountName(single, m);
         const count = single?.limits.resetCredits?.availableCount ?? 0;
         const credits =
@@ -665,7 +674,7 @@ export function UsageLimitsSection({
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
         return (
           <View
-            key={pool.driver}
+            key={pool.groupKey ?? pool.driver}
             className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
           >
             {inlineHeading ? null : heading}
@@ -685,9 +694,28 @@ export function UsageLimitsSection({
                 wide={wide}
               />
             ))}
+            {pool.accounts.map((member) =>
+              usageLimitDetails(member.limits, now, m, gt`Out of date`).map((detail) => (
+                <Text
+                  key={`${member.key}:${detail.id}`}
+                  className="px-1 text-sm text-foreground-muted tabular-nums"
+                >
+                  {pool.accounts.length > 1 ||
+                  (member.displayName && member.displayName !== pool.label)
+                    ? `${accountName(member, m)} · `
+                    : ""}
+                  {detail.text}
+                </Text>
+              )),
+            )}
           </View>
         );
       })}
+      {geminiCli ? (
+        <Text className="text-sm text-foreground-muted">
+          {geminiCli.label} · {geminiCli.command}
+        </Text>
+      ) : null}
       {externalLinks.map((link) => (
         <View
           key={`${link.driver}:${link.url}`}

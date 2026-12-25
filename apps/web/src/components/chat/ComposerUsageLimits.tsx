@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { limitsNotice, usageLimitDetails } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
@@ -166,6 +166,11 @@ function UsageLimitsBannerBody({
                   now={now}
                 />
               )}
+              {usageLimitDetails(account.limits, now, messages).map((detail) => (
+                <span key={detail.id} className="text-xs text-muted-foreground tabular-nums">
+                  {detail.text}
+                </span>
+              ))}
               {externalUsage ? (
                 <Button
                   size="sm"

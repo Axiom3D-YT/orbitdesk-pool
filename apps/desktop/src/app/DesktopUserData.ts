@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -35,9 +36,13 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   function* (input: {
     readonly appDataDirectory: string;
     readonly userDataDirectoryOverride?: string | undefined;
+    readonly userDataDirOverride?: Option.Option<string>;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
+    if (input.userDataDirOverride && Option.isSome(input.userDataDirOverride)) {
+      return input.userDataDirOverride.value;
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {

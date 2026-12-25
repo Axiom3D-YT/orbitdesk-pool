@@ -60,11 +60,13 @@ import {
   settleProviderInstanceSave,
   withCodexSetupMode,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { ProviderPoolId } from "@t3tools/contracts/providerPool";
 import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
@@ -101,6 +103,7 @@ import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
+import { clearAutoRefreshAttempt } from "../ProviderAutoRefreshEffect";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -121,6 +124,8 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSecretSources } from "./SecretSourceInput";
+import { ProviderPoolsSettings } from "./ProviderPoolsSettings";
+import { ProviderPoolSidebarGroups } from "./ProviderPoolSidebarGroups";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
@@ -365,6 +370,7 @@ export function EnvironmentProviderSettings({
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const session = useEnvironmentSessionState(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canEditPools = !readOnly && canManageProviders;
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const saveModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -399,6 +405,13 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const [poolEditor, setPoolEditor] = useState<{
+    environmentId: EnvironmentId;
+    poolId: ProviderPoolId | null;
+  } | null>(null);
+  const openPoolEditor = (poolId: ProviderPoolId | null) => {
+    if (canEditPools) setPoolEditor({ environmentId, poolId });
+  };
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
@@ -444,6 +457,25 @@ export function EnvironmentProviderSettings({
     resolvedBackgroundActivity.providerHealthRefreshInterval,
   );
   const defaultProviderHealthRefreshIntervalSeconds = durationToSeconds(providerHealthPreset);
+
+  const refreshSingleProvider = useStableCallback((instanceId: ProviderInstanceId) => {
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return;
+    clearAutoRefreshAttempt(environmentId, instanceId);
+    void (async () => {
+      const result = await refreshServerProviders({
+        environmentId,
+        input: { instanceId, refreshModels: true, reloadSecrets: true },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        console.warn("Failed to refresh provider instance", {
+          operation: "refresh-provider-instance",
+          environmentId,
+          instanceId,
+          ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
+        });
+      }
+    })();
+  });
 
   const refreshProviders = () => {
     if (refreshingRef.current || !readEnvironmentScope(environmentId, AuthOrchestrationReadScope))
@@ -549,7 +581,15 @@ export function EnvironmentProviderSettings({
         providerInstanceMutation,
         resolveNow,
       );
-      if (!save.saved && save.error !== null) {
+      if (save.saved) {
+        if (
+          !resolveProviderInstanceEnabled(previous) &&
+          resolveProviderInstanceEnabled(next) &&
+          settings.autoRefreshProviderStatus
+        ) {
+          refreshSingleProvider(instanceId);
+        }
+      } else if (save.error !== null) {
         toastManager.add({
           type: "error",
           title: gt`Could not save provider settings`,
@@ -767,7 +807,14 @@ export function EnvironmentProviderSettings({
                   aria-label={gt`Providers`}
                   className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
                 >
-                  {rows.map(renderRow)}
+                  <ProviderPoolSidebarGroups
+                    environmentId={environmentId}
+                    rows={rows}
+                    providerPools={settings.providerPools}
+                    onEditPool={canEditPools ? openPoolEditor : undefined}
+                    selectedInstanceId={openRow?.instanceId ?? null}
+                    renderRow={renderRow}
+                  />
                 </nav>
               </ScrollArea>
             </div>
@@ -794,6 +841,20 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <ProviderPoolsSettings
+        key={`pools:${environmentId}`}
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        settings={settings}
+        providers={serverProviders}
+        editable={canEditPools}
+        editingPool={poolEditor?.environmentId === environmentId ? poolEditor : null}
+        openPoolEditor={openPoolEditor}
+        closePoolEditor={() =>
+          setPoolEditor((current) => (current === poolEditor ? null : current))
+        }
+      />
 
       <UsageProviderSettings
         key={environmentId}
@@ -827,6 +888,18 @@ export function EnvironmentProviderSettings({
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
               }
               aria-label={gt`Automatically update provider CLIs`}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Auto-refresh provider status`}
+          description={gt`Check status and models automatically when enabling a provider or starting with unchecked accounts.`}
+          control={
+            <Switch
+              checked={settings.autoRefreshProviderStatus}
+              disabled={!canWriteSettings}
+              aria-label={gt`Auto-refresh provider status`}
+              onCheckedChange={(checked) => updateSettings({ autoRefreshProviderStatus: checked })}
             />
           }
         />
