@@ -1,6 +1,6 @@
-export type ProviderProfileMode = "default" | "shared" | "private";
+type ProviderProfileMode = "default" | "shared" | "private";
 
-export interface ProviderAccountProfile {
+interface ProviderAccountProfile {
   readonly driver: "codex" | "claudeAgent";
   readonly mode: ProviderProfileMode;
   readonly slot: string;
