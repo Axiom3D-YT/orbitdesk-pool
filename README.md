@@ -31,6 +31,7 @@
   <a href="#device-sync">Device sync</a> |
   <a href="#install">Install</a> |
   <a href="#quick-setup">Quick setup</a> |
+  <a href="./docs/user/pool-recovery.md">Vault backup &amp; recovery</a> |
   <a href="./POOL.md">Technical notes</a>
 </p>
 
@@ -70,6 +71,7 @@ If you run T3 Code on more than one machine, set one server (such as a Linux VM 
 - **Shared cooldowns.** When an account hits a limit on one machine, the other machines know immediately and skip it.
 - **Encrypted vault.** Push pools and optional credentials from your main machine and pull them on another. Bundles are encrypted with AES-256-GCM before leaving your device.
 - **Cross-OS safe.** Pulling between Windows, macOS, and Linux keeps local binary and config paths intact instead of overwriting them with paths from another OS.
+- **Backup & recovery.** Snapshot your encrypted pools and Antigravity logins into `pool-hub-bundle.json` and restore onto any install with `pnpm run restore:pool` — see [Pool Vault Backup & Recovery](./docs/user/pool-recovery.md).
 
 <p align="center">
   <img src="./docs/assets/hub-client-sync.png" width="100%" alt="Pool sync settings in T3 Code" />
