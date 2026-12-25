@@ -28,8 +28,24 @@ try {
     }
   }
 
-  $env:T3CODE_HOME = Join-Path $RepoRoot ".t3\pool"
-  $env:T3CODE_USER_DATA_DIR = Join-Path $RepoRoot ".t3\pool\desktop-userdata"
+  $HomeDir = Join-Path $RepoRoot ".t3\pool"
+  $UserDataDir = Join-Path $HomeDir "userdata"
+  $BundleDest = Join-Path $UserDataDir "pool-hub-bundle.json"
+  if (-not (Test-Path -LiteralPath $BundleDest)) {
+    Write-Host "No pool-hub-bundle.json found in $UserDataDir."
+    $BundleSrc = (Read-Host "Path to pool-hub-bundle.json to seed (or press Enter to skip)").Trim('"')
+    if ($BundleSrc) {
+      if (-not (Test-Path -LiteralPath $BundleSrc)) {
+        throw "Bundle file not found: $BundleSrc"
+      }
+      New-Item -ItemType Directory -Force -Path $UserDataDir | Out-Null
+      Copy-Item -LiteralPath $BundleSrc -Destination $BundleDest -Force
+      Write-Host "Copied bundle to $BundleDest"
+    }
+  }
+
+  $env:T3CODE_HOME = $HomeDir
+  $env:T3CODE_USER_DATA_DIR = Join-Path $HomeDir "desktop-userdata"
   $env:T3CODE_DESKTOP_APP_USER_MODEL_ID = "com.t3tools.t3code.pool"
   $env:T3CODE_PORT = "$Port"
 
