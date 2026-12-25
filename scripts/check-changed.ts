@@ -119,6 +119,8 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
     readonly compact?: boolean;
   },
 ) {
+  const showProgress =
+    (yield* Config.String("T3_POOL_PROGRESS").pipe(Config.withDefault("0"), Effect.orDie)) === "1";
   const budget = yield* Semaphore.make(options.concurrency);
   // Steps claim budget one at a time, in order: Semaphore lets a light request
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
@@ -126,8 +128,10 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   const serial = yield* Semaphore.make(1);
   return yield* Effect.forEach(
     steps,
-    (step) => {
+    (step, index) => {
       const timed = Effect.gen(function* () {
+        if (showProgress)
+          yield* Console.log(`[pool-check] ${index + 1}/${steps.length} ${step.name}`);
         const started = yield* Clock.currentTimeMillis;
         const result = yield* Effect.timeoutOption(step.run, `${options.timeoutSeconds} seconds`);
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;

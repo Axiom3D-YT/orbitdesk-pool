@@ -1,6 +1,7 @@
-﻿import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -74,13 +75,23 @@ const clean = Effect.fn("pool.clean")(function* (cwd: string) {
   if (yield* git(cwd, "status", "--porcelain"))
     return yield* Effect.fail("Uncommitted files in " + cwd + ". Commit or stash your work first.");
 });
+const progress = Config.String("T3_POOL_PROGRESS").pipe(Config.withDefault("0"));
+const report = Effect.fn("pool.report")(function* (stage: string) {
+  if ((yield* progress) === "1") yield* Console.log("[pool-stage] " + stage);
+});
+
 const verify = Effect.fn("pool.verify")(function* (cwd: string, base: string, artifacts: string) {
   yield* clean(cwd);
   const pnpm = (...args: string[]) => execute(cwd, "pnpm", args).pipe(Effect.timeout("45 minutes"));
+  yield* report("Install dependencies");
   yield* pnpm("install", "--frozen-lockfile");
+  yield* report("Pool and Antigravity tests");
   yield* pnpm("exec", "vp", "test", "run", ...tests);
+  yield* report("Changed-file checks");
   yield* pnpm("exec", "vp", "run", "check:changed", base, "--concurrency", "1");
+  yield* report("Build desktop");
   yield* pnpm("run", "build:desktop");
+  yield* report("Desktop launch test");
   const electron = yield* execute(
     cwd,
     "node",
@@ -197,6 +208,15 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     return yield* Effect.fail(
       "Pending update at " + location(attempt.id) + ". Use --continue or --abort.",
     );
+  const dashboard = (yield* progress) === "1" && mode !== "check";
+  if (dashboard) {
+    yield* Console.log(
+      "[pool-plan] " + (releases.length || attempt?.baseline ? "single" : "double"),
+    );
+    yield* Effect.forkScoped(
+      Effect.forever(Effect.sleep("1 second").pipe(Effect.andThen(Console.log("[pool-tick]")))),
+    );
+  }
   for (const [remote, repo] of [
     ["origin", "Axiom3D-YT/t3code-pool"],
     ["upstream", "pingdotgg/t3code"],
@@ -292,6 +312,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
         .code === 0
     )
       return yield* Console.log("Already verified and published.");
+    yield* report("Prepare checkout");
     yield* git(root, "worktree", "add", "--detach", cwd, head);
     yield* save(pending, { id, commit: head, upstream, main, published });
     yield* Console.log("Isolated candidate: " + cwd);
@@ -312,6 +333,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
       [0, 1],
     );
   }
+  yield* report("Merge and validate");
   yield* validate(id);
   const conflicts = yield* git(cwd, "diff", "--name-only", "--diff-filter=U");
   if (conflicts)
@@ -374,6 +396,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
   if ((yield* git(cwd, "rev-parse", "HEAD")) !== candidate)
     return yield* Effect.fail("Candidate changed during verification.");
   yield* git(root, "update-ref", "refs/pool-backups/" + id, original);
+  if (dashboard) yield* Console.log("[pool-final] Publish both branches");
   yield* execute(root, "git", [
     "push",
     "--atomic",
@@ -382,6 +405,7 @@ export const update = Effect.fn("pool.update")(function* (root: string, mode: st
     candidate + ":refs/heads/pool-main",
   ]);
   yield* preflight();
+  if (dashboard) yield* Console.log("[pool-final] Activate and clean up");
   yield* git(root, "merge", "--ff-only", candidate);
   yield* git(root, "update-ref", "refs/heads/main", upstream, main);
   const builds = [{ id, commit: candidate }, ...releases.filter((r) => r.id !== id)];

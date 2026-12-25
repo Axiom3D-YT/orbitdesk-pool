@@ -55,6 +55,8 @@ Run `check-updates.bat` for a fetch and merge preview. It doesn't build or publi
 
 Run `sync-upstream.bat` from a clean `pool-main` checkout when you want to update and publish. It fetches pingdotgg/main, merges into a detached sibling worktree, installs frozen dependencies, runs pool and Antigravity tests, checks changes, builds desktop and opens a seeded test thread in an isolated profile. The first upgrade also builds the previous revision for rollback. Allow disk space for several checkouts. The updater pushes main and pool-main together to Axiom3D-YT/t3code-pool without force, then fast-forwards local branches and records the verified build.
 
+Interactive syncs show two progress bars. The first estimates the whole run, including the rollback build when required. The second shows the active task, elapsed time and the current check. Git reports checkout progress directly. A tilde marks time-based estimates for other tasks. An overdue task stays below 100% until it finishes. Redirecting output keeps a plain log.
+
 ### If the update stops
 
 - Read the console or the timestamped log in `.t3/pool-updates/logs`. A conflict leaves the live checkout alone. In the printed candidate directory, inspect `git status`, resolve each file, and stage the resolutions with `git add`. Review any resolution Git reused. Preserve pool translations when resolving locale files.
