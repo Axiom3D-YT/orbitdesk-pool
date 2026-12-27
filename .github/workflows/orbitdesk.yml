@@ -6,14 +6,11 @@ on:
       timezone: Europe/Rome
   workflow_dispatch:
   push:
-    branches: [orbitdesk-ci]
-    paths:
-      [
-        ".github/workflows/orbitdesk.yml",
-        "orbitdesk/**",
-        "scripts/smoke-desktop-app.ts",
-        "branding/**",
-      ]
+    branches: [pool-main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "labels/**"
 
 permissions:
   contents: read
