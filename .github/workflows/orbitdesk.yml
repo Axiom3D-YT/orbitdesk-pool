@@ -260,3 +260,46 @@ jobs:
           } > notes.md
           gh release create "$tag" "${assets[@]}" SHA256SUMS --draft --prerelease --target "$CANDIDATE" --title "OrbitDesk Pool · $tag" --notes-file notes.md
           gh release edit "$tag" --draft=false --prerelease
+
+  notify_t3_on_failure:
+    needs: [prepare, build, build_linux_arm64, publish]
+    if: ${{ failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify T3 webhook on failure
+        env:
+          T3_WEBHOOK_URL: ${{ secrets.T3_WEBHOOK_URL }}
+          T3_WEBHOOK_SECRET: ${{ secrets.T3_WEBHOOK_SECRET }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${T3_WEBHOOK_URL:-}" ]]; then
+            echo "T3_WEBHOOK_URL secret is not set; skipping webhook."
+            exit 0
+          fi
+          if [[ "${HEAD_COMMIT_MSG:-}" == *"[skip-t3-autofix]"* ]]; then
+            echo "Commit marked [skip-t3-autofix]; skipping to prevent loop."
+            exit 0
+          fi
+          payload=$(jq -n \
+            --arg run_id "$RUN_ID" \
+            --arg run_url "$RUN_URL" \
+            --arg sha "$SHA" \
+            --arg ref "$REF_NAME" \
+            --arg repository "$REPO" \
+            '{run_id: $run_id, run_url: $run_url, sha: $sha, ref: $ref, repository: $repository}')
+          sig_header=()
+          if [[ -n "${T3_WEBHOOK_SECRET:-}" ]]; then
+            sig="sha256=$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$T3_WEBHOOK_SECRET" -hex | awk '{print $NF}')"
+            sig_header=(-H "x-hub-signature-256: $sig")
+          fi
+          curl -fsSL -X POST "$T3_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            "${sig_header[@]}" \
+            -d "$payload"
