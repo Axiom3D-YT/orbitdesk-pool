@@ -121,7 +121,7 @@ jobs:
         if: runner.os == 'Linux' && needs.prepare.outputs.candidate != github.sha
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
-          vp run check:changed "$GITHUB_SHA" --concurrency 1 --compact
+          vp run check:changed "$GITHUB_SHA" --concurrency 1 --timeout 2400 --compact
       - name: Apply independent Windows branding
         if: runner.os == 'Windows'
         shell: pwsh
