@@ -1090,7 +1090,9 @@ try {
   $env:T3CODE_DISABLE_AUTO_UPDATE = "true"
 
   Write-Host "Starting OrbitDesk Pool $targetVersion on port $port (home: $env:T3CODE_HOME)..."
-  $proc = Start-Process -FilePath $targetExe -WorkingDirectory $targetDir -PassThru
+  $appOutLog = Join-Path $T3Dir "orbitdesk-app.log"
+  $appErrLog = Join-Path $T3Dir "orbitdesk-app.err.log"
+  $proc = Start-Process -FilePath $targetExe -WorkingDirectory $targetDir -RedirectStandardOutput $appOutLog -RedirectStandardError $appErrLog -PassThru
   if (-not $proc) {
     throw "Failed to launch $targetExe."
   }
