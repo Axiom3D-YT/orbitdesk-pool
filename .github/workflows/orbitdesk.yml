@@ -110,7 +110,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
       - uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          save-pnpm-store: "true"
       - name: Check pool and Antigravity behavior
         if: runner.os == 'Linux'
         run: |
@@ -179,7 +179,16 @@ jobs:
           sudo apt-get install -y -qq patchelf libatomic1
       - uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          save-pnpm-store: "true"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/resource-monitor/target
+          key: cargo-resource-monitor-linux-arm64-${{ hashFiles('native/resource-monitor/Cargo.lock') }}
+          restore-keys: |
+            cargo-resource-monitor-linux-arm64-
       - name: Build web client, server bundle, and resource monitor
         run: |
           vp run --filter @t3tools/web build
