@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nightly_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*-nightly.*' | awk '$2 !~ /\^\{\}$/ {print $2; exit}')
+          nightly_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*-nightly.*' | awk '$2 !~ /\^\{\}$/ { if (!ref) ref=$2 } END { print ref }')
           test -n "$nightly_ref"
           nightly_tag="${nightly_ref#refs/tags/}"
           git fetch --no-tags https://github.com/pingdotgg/t3code.git "$nightly_ref"
