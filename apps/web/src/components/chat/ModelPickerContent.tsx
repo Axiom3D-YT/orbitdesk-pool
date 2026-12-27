@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderPoolId } from "@t3tools/contracts/providerPool";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -26,7 +27,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -117,11 +118,15 @@ function shouldIncludeModelPickerOption(input: {
   readonly option: ModelEsque;
   readonly activeInstanceId: ProviderInstanceId;
   readonly activeModel: string;
+  readonly expandedPoolIds?: ReadonlySet<ProviderPoolId>;
 }): boolean {
   if (input.entry.driverKind === "antigravity" && input.option.slug === ANTIGRAVITY_DEFAULT_MODEL) {
     return false;
   }
-  if (input.entry.hiddenInPool) {
+  if (
+    input.entry.hiddenInPool &&
+    (!input.entry.poolId || !input.expandedPoolIds?.has(input.entry.poolId))
+  ) {
     return false;
   }
   if (isProviderInstancePickerReady(input.entry)) return true;
@@ -368,7 +373,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    pinInstance?: boolean,
+  ) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -393,6 +402,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onRequestClose,
     onOpenProviderSetup,
   } = props;
+  const [expandedPoolIds, setExpandedPoolIds] = useState<ReadonlySet<ProviderPoolId>>(
+    () => new Set(),
+  );
+  const togglePoolExpanded = (poolId: ProviderPoolId, representativeId?: ProviderInstanceId) => {
+    const isCollapsing = expandedPoolIds.has(poolId);
+    setExpandedPoolIds((current) => {
+      const next = new Set(current);
+      if (isCollapsing) {
+        next.delete(poolId);
+      } else {
+        next.add(poolId);
+      }
+      return next;
+    });
+    if (isCollapsing && representativeId && selectedInstanceId !== "favorites") {
+      const selected = entryByInstanceId.get(selectedInstanceId);
+      if (selected?.hiddenInPool && selected.poolId === poolId) {
+        setSelectedInstanceId(representativeId);
+      }
+    }
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
@@ -556,7 +586,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
-      onInstanceModelChange(instanceId, resolvedModel);
+      const pinInstance = entry.poolId !== undefined && expandedPoolIds.has(entry.poolId);
+      onInstanceModelChange(instanceId, resolvedModel, pinInstance ? true : undefined);
     }
     return resolvedModel;
   };
@@ -614,6 +645,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             option: model,
             activeInstanceId: props.activeInstanceId,
             activeModel: activeModelSlug,
+            expandedPoolIds,
           })
         ) {
           continue;
@@ -692,7 +724,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = instanceEntries.filter(
+      (entry) =>
+        isProviderInstancePickerVisible(entry) ||
+        (entry.enabled && entry.poolId !== undefined && expandedPoolIds.has(entry.poolId)),
+    );
     if (!isLocked) {
       return enabledEntries;
     }
@@ -1161,6 +1197,41 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
             />
+
+            {(() => {
+              if (isSearching || selectedInstanceId === "favorites") return null;
+              const selectedEntry = entryByInstanceId.get(selectedInstanceId);
+              if (
+                !selectedEntry?.poolId ||
+                !selectedEntry.poolMemberCount ||
+                selectedEntry.poolMemberCount <= 1
+              ) {
+                return null;
+              }
+              const poolId = selectedEntry.poolId;
+              const isExpanded = expandedPoolIds.has(poolId);
+              return (
+                <div className="flex items-center justify-between gap-2 border-b border-border/50 px-2.5 py-1 text-xs text-muted-foreground">
+                  <span className="truncate">
+                    {isExpanded
+                      ? gt`Pinned: ${{ name: selectedEntry.displayName }}`
+                      : gt`${{ name: selectedEntry.poolDisplayName ?? selectedEntry.displayName }} · ${{ count: selectedEntry.poolMemberCount }} accounts`}
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-accent"
+                    onClick={() => togglePoolExpanded(poolId, selectedEntry.poolRepresentativeId)}
+                  >
+                    {isExpanded ? (
+                      <ChevronDownIcon className="size-3" />
+                    ) : (
+                      <ChevronRightIcon className="size-3" />
+                    )}
+                    {isExpanded ? gt`Use pool` : gt`Pick account`}
+                  </button>
+                </div>
+              );
+            })()}
 
             <ModelPickerList
               listRef={modelListRef}

@@ -1017,6 +1017,7 @@ const make = Effect.gen(function* () {
     };
     if (
       !resolved ||
+      (input.modelSelection.pinInstance === true && input.failoverPoolId === undefined) ||
       (input.failoverPoolId !== undefined &&
         (resolved.poolId !== input.failoverPoolId || !resolved.pool.autoFailover))
     )
