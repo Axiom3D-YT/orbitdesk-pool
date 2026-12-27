@@ -38,6 +38,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == "refs/heads/pool-main" ]]; then
+            remote_sha=$(git ls-remote origin refs/heads/pool-main | awk '{print $1}')
+            test -n "$remote_sha"
+            if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
+              echo "Superseded: origin/pool-main moved from $GITHUB_SHA to $remote_sha." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           nightly_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*-nightly.*' | awk '$2 !~ /\^\{\}$/ { if (!ref) ref=$2 } END { print ref }')
           test -n "$nightly_ref"
           nightly_tag="${nightly_ref#refs/tags/}"
@@ -255,8 +263,22 @@ jobs:
             test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
             git diff --exit-code "$GITHUB_SHA" "$CANDIDATE" -- .github/workflows
           fi
-          test "$(git ls-remote origin refs/heads/pool-main | cut -f1)" = "$GITHUB_SHA"
-          git push origin "$CANDIDATE:refs/heads/pool-main"
+          remote_sha=$(git ls-remote origin refs/heads/pool-main | awk '{print $1}')
+          test -n "$remote_sha"
+          if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipped publish: origin/pool-main moved from $GITHUB_SHA to $remote_sha." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$CANDIDATE" != "$GITHUB_SHA" ]]; then
+            if ! git push origin "$CANDIDATE:refs/heads/pool-main"; then
+              new_remote_sha=$(git ls-remote origin refs/heads/pool-main | awk '{print $1}')
+              if [[ -n "$new_remote_sha" && "$new_remote_sha" != "$GITHUB_SHA" ]]; then
+                echo "Skipped publish: origin/pool-main moved from $GITHUB_SHA to $new_remote_sha before push." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              exit 1
+            fi
+          fi
           cd release
           assets=(OrbitDesk-Pool-win-x64.zip OrbitDesk-Pool-linux-arm64.tar.gz)
           sha256sum "${assets[@]}" > SHA256SUMS
