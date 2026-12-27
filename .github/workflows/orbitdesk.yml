@@ -147,8 +147,69 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  build_linux_arm64:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+      T3CODE_TELEMETRY_CHANNEL: "dev"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: needs.prepare.outputs.candidate != github.sha
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate
+          path: ${{ runner.temp }}
+      - shell: bash
+        run: |
+          if [[ "$CANDIDATE" != "$GITHUB_SHA" ]]; then
+            git fetch "$RUNNER_TEMP/candidate.bundle" refs/heads/candidate
+            git checkout --detach "$CANDIDATE"
+          fi
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+      - name: Install patchelf and libatomic1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patchelf libatomic1
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+      - name: Build web client, server bundle, and resource monitor
+        run: |
+          vp run --filter @t3tools/web build
+          node apps/server/scripts/cli.ts build
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          vp run build:resource-monitor
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-arm64"
+          cp native/resource-monitor/target/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-arm64/t3-resource-monitor"
+      - name: Build Linux arm64 CLI single-executable and archive
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./apps/server/package.json').version")"
+          node apps/server/scripts/cli.ts build-exe --verbose
+          node scripts/build-cli-archive.ts \
+            --platform linux \
+            --arch arm64 \
+            --version "$version" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+          node scripts/smoke-cli-archive.ts --archive release-cli/*.tar.gz --expect-version "$version"
+          mv release-cli/*.tar.gz release-cli/OrbitDesk-Pool-linux-arm64.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64
+          path: release-cli/OrbitDesk-Pool-linux-arm64.tar.gz
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build_linux_arm64]
     if: github.ref == 'refs/heads/pool-main' && vars.ORBITDESK_PUBLISH == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -170,6 +231,10 @@ jobs:
         with:
           name: windows
           path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64
+          path: release
       - name: Fast-forward the fork and publish the verified package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,15 +248,15 @@ jobs:
           test "$(git ls-remote origin refs/heads/pool-main | cut -f1)" = "$GITHUB_SHA"
           git push origin "$CANDIDATE:refs/heads/pool-main"
           cd release
-          zip=OrbitDesk-Pool-win-x64.zip
-          sha256sum "$zip" > SHA256SUMS
+          assets=(OrbitDesk-Pool-win-x64.zip OrbitDesk-Pool-linux-arm64.tar.gz)
+          sha256sum "${assets[@]}" > SHA256SUMS
           tag="orbitdesk-$(date -u +%Y%m%d)-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
           {
-            echo "Unofficial Windows x64 build based on the T3 Code source. Not affiliated with or endorsed by T3 Tools, Inc. Unsigned."
+            echo "Unofficial Windows x64 & Linux arm64 builds based on the T3 Code source. Not affiliated with or endorsed by T3 Tools, Inc. Unsigned."
             echo
             echo "Source $CANDIDATE · Upstream $UPSTREAM"
             echo
             git log --no-merges -25 --format='- %h %s' "$GITHUB_SHA..$CANDIDATE"
           } > notes.md
-          gh release create "$tag" "$zip" SHA256SUMS --draft --prerelease --target "$CANDIDATE" --title "OrbitDesk Pool · $tag" --notes-file notes.md
+          gh release create "$tag" "${assets[@]}" SHA256SUMS --draft --prerelease --target "$CANDIDATE" --title "OrbitDesk Pool · $tag" --notes-file notes.md
           gh release edit "$tag" --draft=false --prerelease
