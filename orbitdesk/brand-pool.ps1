@@ -647,62 +647,35 @@ Edit-RepoFile "apps/desktop/src/app/DesktopEarlyElectronStartup.ts" {
 
 Edit-RepoFile "apps/desktop/src/updates/DesktopUpdates.ts" {
   param($text)
-  $oldFn = @'
-function getAutoUpdateDisabledReason(args: {
-  policy: DesktopUpdatePolicy.UpdatePolicy;
-  isDevelopment: boolean;
-  isPackaged: boolean;
-  platform: NodeJS.Platform;
-  appImage?: string | undefined;
-  isDebPackage: boolean;
-  manualInstall: boolean;
-  disabledByEnv: boolean;
-  hasUpdateFeedConfig: boolean;
-}): string | null {
-  if (args.policy.mode === "off") {
-    return args.policy.message ?? "Updates are turned off on this machine.";
-  }
-  if (!args.hasUpdateFeedConfig) {
-    return "Automatic updates are not available because no update feed is configured.";
-  }
-  if (args.isDevelopment || !args.isPackaged) {
-    return "Automatic updates are only available in packaged production builds.";
-  }
-  if (args.disabledByEnv) {
-    return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
-  }
-  if (args.manualInstall) return null;
-  if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return m(
-      msg(
-        "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
-      ),
-    );
-  }
-  return null;
-}
-'@
-  $newFn = @'
-function getAutoUpdateDisabledReason(args: {
-  policy: DesktopUpdatePolicy.UpdatePolicy;
-  isDevelopment: boolean;
-  isPackaged: boolean;
-  platform: NodeJS.Platform;
-  appImage?: string | undefined;
-  isDebPackage: boolean;
-  manualInstall: boolean;
-  disabledByEnv: boolean;
-  hasUpdateFeedConfig: boolean;
-}): string | null {
+  $usesCrLf = $text.Contains("`r`n")
+  $normText = $text.Replace("`r`n", "`n")
+  $disabledBody = @'
   void args;
   return m(
     msg(
       "Automatic updates are disabled in this unofficial OrbitDesk Pool build by Axiom3D-YT.",
     ),
   );
-}
 '@
-  Replace-Exact $text $oldFn $newFn "DesktopUpdates.ts (getAutoUpdateDisabledReason)"
+  $disabledBody = $disabledBody.Replace("`r`n", "`n")
+  if ($normText.Contains($disabledBody)) {
+    return $text
+  }
+  $pattern = '(?ms)^function getAutoUpdateDisabledReason\(args:\s*\{[\s\S]*?\}\):\s*string\s*\|\s*null\s*\{\n[\s\S]*?\n\}(?=\n|\z)'
+  $match = [regex]::Match($normText, $pattern)
+  if (-not $match.Success) {
+    throw "Expected target function not found in DesktopUpdates.ts (getAutoUpdateDisabledReason)"
+  }
+  $headerMatch = [regex]::Match($match.Value, '(?s)^function getAutoUpdateDisabledReason\(args:\s*\{[\s\S]*?\}\):\s*string\s*\|\s*null\s*\{\n')
+  if (-not $headerMatch.Success) {
+    throw "Expected function header not found in DesktopUpdates.ts (getAutoUpdateDisabledReason)"
+  }
+  $replacement = $headerMatch.Value + $disabledBody + "`n}"
+  $result = $normText.Substring(0, $match.Index) + $replacement + $normText.Substring($match.Index + $match.Length)
+  if ($usesCrLf) {
+    $result = $result.Replace("`n", "`r`n")
+  }
+  return $result
 }
 
 Edit-RepoFile "apps/desktop/src/app/DesktopStartupRecovery.ts" {
