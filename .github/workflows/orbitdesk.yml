@@ -41,9 +41,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags https://github.com/pingdotgg/t3code.git refs/heads/main
-          upstream=$(git rev-parse FETCH_HEAD)
+          nightly_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*-nightly.*' | awk '$2 !~ /\^\{\}$/ {print $2; exit}')
+          test -n "$nightly_ref"
+          nightly_tag="${nightly_ref#refs/tags/}"
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git "$nightly_ref"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "Tracking upstream nightly $nightly_tag ($upstream)" >> "$GITHUB_STEP_SUMMARY"
           if git merge-base --is-ancestor "$upstream" HEAD; then
             if [[ "$GITHUB_EVENT_NAME" == schedule ]] && git tag --points-at HEAD --list 'orbitdesk-*' | grep -q .; then
               echo "No changes since last build." >> "$GITHUB_STEP_SUMMARY"
