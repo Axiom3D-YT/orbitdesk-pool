@@ -1,8 +1,8 @@
-﻿name: OrbitDesk daily
+﻿name: OrbitDesk bi-weekly
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "0 3 1,15 * *"
       timezone: Europe/Rome
   workflow_dispatch:
   push:
@@ -46,13 +46,13 @@ jobs:
               exit 0
             fi
           fi
-          nightly_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*-nightly.*' | awk '$2 !~ /\^\{\}$/ { if (!ref) ref=$2 } END { print ref }')
-          test -n "$nightly_ref"
-          nightly_tag="${nightly_ref#refs/tags/}"
-          git fetch --no-tags https://github.com/pingdotgg/t3code.git "$nightly_ref"
+          stable_ref=$(git ls-remote --tags --sort=-v:refname https://github.com/pingdotgg/t3code.git 'refs/tags/v*' | awk '$2 !~ /\^\{\}$/ && $2 !~ /-/ { if (!ref) ref=$2 } END { print ref }')
+          test -n "$stable_ref"
+          stable_tag="${stable_ref#refs/tags/}"
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git "$stable_ref"
           upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
-          echo "Tracking upstream nightly $nightly_tag ($upstream)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Tracking upstream stable $stable_tag ($upstream)" >> "$GITHUB_STEP_SUMMARY"
           if git merge-base --is-ancestor "$upstream" HEAD; then
             if [[ "$GITHUB_EVENT_NAME" == schedule ]] && git tag --points-at HEAD --list 'orbitdesk-*' | grep -q .; then
               echo "No changes since last build." >> "$GITHUB_STEP_SUMMARY"
@@ -293,16 +293,17 @@ jobs:
           gh release create "$tag" "${assets[@]}" SHA256SUMS --draft --prerelease --target "$CANDIDATE" --title "OrbitDesk Pool · $tag" --notes-file notes.md
           gh release edit "$tag" --draft=false --prerelease
 
-  notify_t3_on_failure:
+  create_autofix_issue:
     needs: [prepare, build, build_linux_arm64, publish]
-    if: ${{ failure() && !cancelled() }}
+    if: ${{ failure() && !cancelled() && github.repository == 'Axiom3D-YT/orbitdesk-pool' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      issues: write
     steps:
-      - name: Notify T3 webhook on failure
+      - name: Open or update ci-autofix issue on failure
         env:
-          T3_WEBHOOK_URL: ${{ secrets.T3_WEBHOOK_URL }}
-          T3_WEBHOOK_SECRET: ${{ secrets.T3_WEBHOOK_SECRET }}
+          GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
@@ -311,27 +312,16 @@ jobs:
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
-          if [[ -z "${T3_WEBHOOK_URL:-}" ]]; then
-            echo "T3_WEBHOOK_URL secret is not set; skipping webhook."
-            exit 0
-          fi
           if [[ "${HEAD_COMMIT_MSG:-}" == *"[skip-t3-autofix]"* ]]; then
-            echo "Commit marked [skip-t3-autofix]; skipping to prevent loop."
+            echo "Commit marked [skip-t3-autofix]; skipping issue creation."
             exit 0
           fi
-          payload=$(jq -n \
-            --arg run_id "$RUN_ID" \
-            --arg run_url "$RUN_URL" \
-            --arg sha "$SHA" \
-            --arg ref "$REF_NAME" \
-            --arg repository "$REPO" \
-            '{run_id: $run_id, run_url: $run_url, sha: $sha, ref: $ref, repository: $repository}')
-          sig_header=()
-          if [[ -n "${T3_WEBHOOK_SECRET:-}" ]]; then
-            sig="sha256=$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$T3_WEBHOOK_SECRET" -hex | awk '{print $NF}')"
-            sig_header=(-H "x-hub-signature-256: $sig")
+          gh label create ci-autofix --repo "$REPO" --description "Automated CI failure for scheduled OrbitDesk agent" --color "d93f0b" 2>/dev/null || true
+          existing=$(gh issue list --repo "$REPO" --label ci-autofix --state open --json number --jq '.[0].number // empty')
+          short_sha="${SHA:0:7}"
+          body=$(printf 'OrbitDesk CI failed on `%s` (`%s`).\n\n- **Run:** %s\n- **Commit:** `%s`\n- **Event:** `%s`\n\nClose this issue or remove the `ci-autofix` label to stop automated retries.\n' "$REF_NAME" "$short_sha" "$RUN_URL" "$SHA" "${{ github.event_name }}")
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --repo "$REPO" --body "$body"
+          else
+            gh issue create --repo "$REPO" --title "CI Auto-Fix: OrbitDesk build failed ($short_sha)" --label ci-autofix --body "$body"
           fi
-          curl -fsSL -X POST "$T3_WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            "${sig_header[@]}" \
-            -d "$payload"
