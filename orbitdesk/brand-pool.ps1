@@ -919,9 +919,9 @@ Edit-RepoFile "apps/web/src/components/settings/AboutVersionTitle.tsx" {
 Edit-RepoFile "apps/web/src/components/settings/SettingsPanels.tsx" {
   param($text)
   $t = $text
-  $oldAboutSection = '      <SettingsSection id="about" title={gt`App`}>'
+  $oldAboutSection = '      <SettingsSection {...subsection("about")}>'
   $newAboutSection = @"
-      <SettingsSection id="about" title={gt``App``}>
+      <SettingsSection {...subsection("about")}>
         <SettingsRow
           title={gt``$ProductName (Unofficial)``}
           description={gt``Maintained by $OrgName ($AppId). An unofficial fork based on the T3 Code source code; not affiliated with, endorsed by, or maintained by T3 Tools, Inc.``}
